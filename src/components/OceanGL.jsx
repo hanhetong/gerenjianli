@@ -150,7 +150,9 @@ vec3 aboveScene(vec2 p, float camY){
   vec3 hit;
   float t = trace(ro, rd, hit);
   vec3 dist = hit - ro;
-  vec3 n = getNormal(hit, dot(dist, dist) * 0.00012);
+  // 法线采样尺度随距离增大：近处细节、远处平滑（消除满屏金属碎皱）
+  float epsN = max(dot(dist, dist) * 0.00012, 0.004 + t * 0.0012);
+  vec3 n = getNormal(hit, epsN);
   float fres = clamp(1.0 - dot(n, -rd), 0.0, 1.0);
   fres = pow(fres, 3.0) * 0.72;
   vec3 refl = sky(reflect(rd, n));
@@ -160,37 +162,25 @@ vec3 aboveScene(vec2 p, float camY){
   float diff = pow(dot(n, SUN) * 0.4 + 0.6, 3.0);
   vec3 refr = deep + diff * shallow * 0.20 + shallow * max(hit.y - 0.3, 0.0) * 0.15;
   vec3 col = mix(refr, refl, fres);
-  // 太阳镜面高光：宽瓣 + 紧瓣叠加出粼光
+  // 太阳镜面高光：宽瓣 + 紧瓣叠加出粼光（收敛强度避免大面积过曝）
   float rs = max(dot(reflect(rd, n), SUN), 0.0);
-  float spec = pow(rs, 120.0) * 2.2 + pow(rs, 14.0) * 0.30;
+  float spec = pow(rs, 200.0) * 1.6 + pow(rs, 20.0) * 0.22;
   float az = pow(max(dot(normalize(vec3(rd.x, 0.0, rd.z)), normalize(vec3(SUN.x, 0.0, SUN.z))), 0.0), 20.0);
   col += vec3(1.0, 0.80, 0.50) * spec;
 
-  // ---- 反光细节：多尺度闪烁颗粒（远细近粗，各自独立闪烁）----
-  float near = clamp(1.0 - t / 30.0, 0.0, 1.0); // 近处权重
-  // 细颗粒：远处密集碎金
-  float g1 = pow(noise2(hit.xz * 34.0 + uT * 2.4), 12.0) * 8.0;
-  // 中颗粒：中景主粼光
-  float g2 = pow(noise2(hit.xz * 15.0 - uT * 1.7 + 4.7), 10.0) * 6.0;
-  // 粗颗粒：近处大颗亮斑（模拟视频前景的失焦碎金）
-  float g3 = pow(noise2(hit.xz * 6.5 + uT * 1.1 + 9.2), 9.0) * 5.0;
-  float glit = g1 * (1.0 - near * 0.5) + g2 + g3 * near * near * 1.6;
-  // 颗粒色温：近处偏暖金、远处偏白金
-  vec3 glitCol = mix(vec3(1.0, 0.92, 0.72), vec3(1.0, 0.76, 0.42), near);
-  col += glitCol * glit * az * 0.55;
-  // 反光带外的零星冷色闪光（全海面微弱）
-  float gAll = pow(noise2(hit.xz * 22.0 - uT * 2.0 + 2.3), 14.0) * 5.0;
-  col += vec3(0.75, 0.85, 0.95) * gAll * 0.18;
-
-  // ---- 反光带内横向拉丝：太阳路径上的波纹高光条 ----
-  float streak = pow(abs(sin(hit.z * 3.1 + noise2(hit.xz * 2.0) * 4.0 + uT * 0.9)), 6.0);
-  col += vec3(1.0, 0.82, 0.5) * streak * az * 0.22 * (0.4 + near * 0.6);
-
-  // ---- 浪尖白沫：波峰处的细碎泡沫 ----
-  float crest = smoothstep(0.42, 0.62, hit.y);
-  float foamN = noise2(hit.xz * 18.0 + uT * 1.3) * noise2(hit.xz * 41.0 - uT * 0.9);
-  float foam = crest * smoothstep(0.28, 0.55, foamN) * (0.35 + near * 0.65);
-  col = mix(col, vec3(0.82, 0.88, 0.92), foam * 0.35);
+  // ---- 反光细节：稀疏闪烁颗粒（数量少而精，避免满屏亮斑）----
+  float near = clamp(1.0 - t / 30.0, 0.0, 1.0);
+  float g1 = pow(noise2(hit.xz * 30.0 + uT * 2.2), 16.0) * 5.0;
+  float g2 = pow(noise2(hit.xz * 13.0 - uT * 1.6 + 4.7), 14.0) * 3.5;
+  float glit = g1 * (1.0 - near * 0.4) + g2 * 0.8;
+  vec3 glitCol = mix(vec3(1.0, 0.92, 0.72), vec3(1.0, 0.78, 0.46), near);
+  col += glitCol * glit * az * 0.35;
+  // 反光带外零星冷色闪光（极微弱）
+  float gAll = pow(noise2(hit.xz * 20.0 - uT * 1.8 + 2.3), 18.0) * 3.0;
+  col += vec3(0.75, 0.85, 0.95) * gAll * 0.10;
+  // 反光带内柔和拉丝（低频，宽而淡）
+  float streak = pow(abs(sin(hit.z * 1.4 + noise2(hit.xz * 1.2) * 3.0 + uT * 0.7)), 4.0);
+  col += vec3(1.0, 0.84, 0.55) * streak * az * 0.10;
 
   // 距离雾融入天际
   vec3 horCol = sky(normalize(vec3(rd.x, 0.012, rd.z)));
