@@ -292,29 +292,31 @@ void main(){
   vec2 p = (gl_FragCoord.xy * 2.0 - uRes) / uRes.y;
   vec3 col;
   float camY = uCamY;
-  if(camY > 0.55){
-    col = aboveScene(p, camY);
-  } else if(camY < -0.55){
-    // 水下悬停：水面在画面上部约72%高，随深度/时间轻微起伏
-    float surfY = 0.72 + clamp(-camY - 0.55, 0.0, 1.0) * 0.05 + sin(uT * 0.5) * 0.015;
-    col = underScene(uv, p, surfY);
+  // 统一水面线（分段但处处连续）：
+  // camY 1.15→屏底外(-0.10)；降到 -0.3 时升至 0.86；继续下沉回落到 0.72（镜头上仰）
+  float ly;
+  if(camY > -0.3){
+    ly = mix(-0.10, 0.86, clamp((1.15 - camY) / 1.45, 0.0, 1.0));
   } else {
-    // 水线：相机高度决定其在屏幕中的位置（camY 0.55→屏幕底部, -0.55→顶部）
-    float k = clamp((0.55 - camY) / 1.1, 0.0, 1.0);
-    float ly = mix(-0.06, 1.06, k);
-    float wob = sin(uv.x * 15.0 + uT * 1.1) * 0.012 + sin(uv.x * 37.0 - uT * 0.8) * 0.007
-              + sin(uv.x * 6.0 + uT * 0.5) * 0.010;
-    ly += wob;
-    // 上方：真实海面场景，相机已贴近水面（保留前景失焦）
+    float s = clamp((-0.3 - camY) / 0.9, 0.0, 1.0);
+    ly = mix(0.86, 0.72, s * s * (3.0 - 2.0 * s));
+  }
+  float wob = sin(uv.x * 15.0 + uT * 1.1) * 0.012 + sin(uv.x * 37.0 - uT * 0.8) * 0.007
+            + sin(uv.x * 6.0 + uT * 0.5) * 0.010;
+  ly += wob;
+  if(camY > 1.10){
+    col = aboveScene(p, camY);
+  } else if(camY < -0.70){
+    col = underScene(uv, p, ly);
+  } else {
+    // 上方：真实海面（camY>=0.62 时与纯水上分支完全一致，边界无跳变）
     vec3 above = aboveScene(p, max(camY, 0.62));
-    // 下方：水下，水面即水线
     vec3 below = underScene(uv, p, ly);
     float m = smoothstep(ly - 0.008, ly + 0.008, uv.y);
     col = mix(below, above, m);
-    // 水线：暗色弯月带（表面张力）+ 细亮线
+    // 水线装饰在两端自然出屏，无需额外淡化
     col *= 1.0 - 0.38 * exp(-abs(uv.y - ly - 0.016) * 70.0);
     col += vec3(0.9, 0.97, 1.0) * exp(-abs(uv.y - ly) * 240.0) * 0.28;
-    // 水线附近的焦外光斑（镜头上的水珠感）
     float nearLine = exp(-abs(uv.y - ly) * 9.0);
     for(int i = 0; i < 6; i++){
       float fi = float(i);
@@ -342,16 +344,19 @@ const CYCLE = 30
 const easeInOut = (x) => x * x * (3 - 2 * x)
 const lerp = (a, b, t) => a + (b - a) * t
 
-// 相机高度时间轴（对齐原视频）：
-// 0-5s 高机位 1.35 → 5-7.5s 缓降至贴水 0.7 → 7.5-10s 穿水下沉至 -1.2
-// 10-24s 水下悬停（轻微浮动）→ 24-27s 回升穿水 → 27-30s 回到高机位
+// 五次缓动：端点速度加速度均为0，切换更柔和
+const easeSmoother = (x) => x * x * x * (x * (x * 6 - 15) + 10)
+
+// 相机高度时间轴：
+// 0-4.5s 高机位 → 4.5-7.5s 缓降贴水 → 7.5-11s 穿水下沉（放慢）
+// 11-23s 水下悬停 → 23-27s 回升穿水 → 27-30s 回到高机位
 function camYAt(tc) {
-  if (tc < 5) return 1.35
-  if (tc < 7.5) return lerp(1.35, 0.7, easeInOut((tc - 5) / 2.5))
-  if (tc < 10) return lerp(0.7, -1.2, easeInOut((tc - 7.5) / 2.5))
-  if (tc < 24) return -1.2 + Math.sin(tc * 0.4) * 0.08
-  if (tc < 27) return lerp(-1.2, 0.7, easeInOut((tc - 24) / 3))
-  return lerp(0.7, 1.35, easeInOut((tc - 27) / 3))
+  if (tc < 4.5) return 1.35
+  if (tc < 7.5) return lerp(1.35, 0.7, easeSmoother((tc - 4.5) / 3))
+  if (tc < 11) return lerp(0.7, -1.2, easeSmoother((tc - 7.5) / 3.5))
+  if (tc < 23) return -1.2 + Math.sin(tc * 0.4) * 0.08
+  if (tc < 27) return lerp(-1.2, 0.7, easeSmoother((tc - 23) / 4))
+  return lerp(0.7, 1.35, easeSmoother((tc - 27) / 3))
 }
 
 export default function OceanGL({ className = '' }) {
