@@ -263,24 +263,35 @@ vec3 underScene(vec2 uv, vec2 p, float surfY){
   col += vec3(0.55, 0.68, 0.55) * shaft2 * exp(-r * 1.4) * down * smoothstep(0.9, 0.3, abs(ang)) * 0.20;
   col += vec3(0.38, 0.52, 0.44) * exp(-r * 2.4) * 0.26;
   col += parts * (1.0 - smoothstep(surfY - 0.05, surfY, uv.y));
-  // 仰视水面：大透视波纹（越靠顶部越压缩），占 surfY 以上全部
-  float band = smoothstep(surfY - 0.03, surfY + 0.02, uv.y);
+  // 仰视水面：混乱细碎的网状光纹（caustics），非规则条纹；低对比，亮斑聚太阳侧
+  float band = smoothstep(surfY - 0.04, surfY + 0.02, uv.y);
   if(band > 0.001){
     float rel = clamp((uv.y - surfY) / max(1.0 - surfY, 0.08), 0.0, 1.0);
-    // 透视：y 压缩 -> 远处波纹密集
-    float persp = 0.12 / (0.12 + rel * rel * 2.2);
-    vec2 sp = vec2(uv.x * 6.0 / max(persp, 0.15), rel * 26.0);
-    sp += vec2(t * 0.25, t * 0.5);
-    float pat = fbm(sp * 0.8 + fbm(sp * 1.6) * 0.6);
-    float ridge = pow(abs(sin(sp.y * 0.9 + pat * 5.0)), 3.0);
-    vec3 sc = mix(vec3(0.03, 0.15, 0.24), vec3(0.16, 0.34, 0.40), pat * 0.7 + ridge * 0.3);
-    // 太阳碎金：水面透视高光带（更暖更亮，接近视频）
-    float sunM = exp(-pow((uv.x - 0.76) * 4.0, 2.0)) * (1.0 - rel * 0.5);
-    float glint = pow(noise2(sp * 3.0 + t * 0.6), 5.0) * 3.5 + pow(pat, 7.0) * 2.2;
-    sc += vec3(1.0, 0.85, 0.5) * glint * sunM;
-    sc += vec3(1.0, 0.88, 0.6) * sunM * 0.42;
-    // 远处（顶部）融入亮的天光
-    sc = mix(sc, vec3(0.45, 0.62, 0.68), rel * rel * 0.5);
+    // 透视：越靠顶部纹理越细密（远处水面）
+    float dens = mix(7.0, 26.0, rel * rel);
+    vec2 sp = vec2(uv.x * aspect * dens * 0.55, rel * dens);
+    sp += vec2(t * 0.18, t * 0.32);
+    // 双层域扭曲噪声取"脊线"，两组不同方向相乘 → 不规则网纹
+    vec2 w1 = vec2(fbm(sp * 0.7 + t * 0.10), fbm(sp * 0.7 + 5.2 - t * 0.08));
+    vec2 w2 = vec2(fbm(sp * 1.3 - t * 0.12 + 2.7), fbm(sp * 1.3 + 8.1 + t * 0.09));
+    float n1 = fbm(sp + w1 * 1.8);
+    float n2 = fbm(sp * 1.7 + w2 * 1.5 + 3.3);
+    // 脊线：靠近 0.5 等值线处亮，形成细网
+    float ridge1 = 1.0 - abs(n1 - 0.5) * 2.0;
+    float ridge2 = 1.0 - abs(n2 - 0.5) * 2.0;
+    float net = pow(max(ridge1, 0.0), 5.0) * 0.6 + pow(max(ridge2, 0.0), 6.0) * 0.4;
+    net *= 0.55 + 0.45 * fbm(sp * 0.5 + 1.1); // 大尺度明暗起伏，避免均匀
+    // 基色：暗青水面，网纹只轻微提亮（低对比）
+    vec3 sc = mix(vec3(0.015, 0.10, 0.17), vec3(0.09, 0.24, 0.30), net * 0.8);
+    // 太阳侧碎金：亮斑聚太阳下方，随网纹闪烁（视频此处明显发金亮）
+    float sunM = exp(-pow((uv.x - 0.76) * 3.6, 2.0)) * (1.0 - rel * 0.45);
+    float spark = pow(net, 2.2) * pow(noise2(sp * 2.6 + t * 0.5), 3.0) * 9.0;
+    sc += vec3(1.0, 0.88, 0.58) * spark * sunM;
+    sc += vec3(0.95, 0.85, 0.62) * sunM * 0.38;
+    // 太阳正下方水面整体提亮（透光感）
+    sc = mix(sc, vec3(0.55, 0.60, 0.48), sunM * 0.30);
+    // 非太阳侧偶有冷色小闪点
+    sc += vec3(0.7, 0.85, 0.9) * pow(net, 4.0) * pow(noise2(sp * 3.1 - t * 0.4), 6.0) * 1.2 * (1.0 - sunM);
     col = mix(col, sc, band);
   }
   return col;
