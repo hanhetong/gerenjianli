@@ -17,7 +17,7 @@ uniform vec2 uRes;
 uniform float uT;
 uniform float uCamY; // 相机高度：>0.55 全水上，<-0.55 全水下，中间为穿水转场
 
-const vec3 SUN = vec3(0.3262, 0.0236, -0.9450); // normalize(0.62,0.045,-1.8) 太阳贴近海平线
+const vec3 SUN = vec3(0.4550, 0.0222, -0.8900); // normalize(0.92,0.045,-1.8) 太阳在画面约76%宽、贴海平线
 
 float hash21(vec2 p){
   p = fract(p * vec2(123.34, 456.21));
@@ -47,31 +47,39 @@ float fbm(vec2 p){
 // ---------- 天空 ----------
 vec3 sky(vec3 rd){
   float y = max(rd.y, 0.0);
-  vec3 zen = vec3(0.14, 0.37, 0.66);
-  vec3 mid = vec3(0.55, 0.70, 0.82);
-  vec3 hor = vec3(1.0, 0.78, 0.55);
-  vec3 col = mix(mid, zen, pow(y, 0.5));
-  col = mix(hor, col, smoothstep(0.0, 0.20, y));
+  // 参考视频：顶部饱和蔚蓝，中部浅蓝，地平线暖橙集中在太阳一侧
+  vec3 zen = vec3(0.13, 0.38, 0.72);
+  vec3 mid = vec3(0.45, 0.65, 0.85);
+  vec3 horBlue = vec3(0.72, 0.80, 0.86);
+  vec3 col = mix(mid, zen, pow(y, 0.45));
+  col = mix(horBlue, col, smoothstep(0.0, 0.18, y));
   float sd = max(dot(rd, SUN), 0.0);
-  // 地平线暖色辉光（更宽更亮）
-  col += vec3(1.0, 0.62, 0.28) * pow(sd, 4.0) * 0.40 * (1.0 - smoothstep(0.0, 0.26, y));
-  col += vec3(1.0, 0.85, 0.6) * pow(sd, 60.0) * 0.45;
-  // 日盘：小而清晰的圆，边缘柔化，无光柱
-  col += vec3(1.0, 0.97, 0.9) * smoothstep(0.999955, 0.999985, sd) * 4.0;
-  col += vec3(1.0, 0.90, 0.70) * pow(sd, 600.0) * 0.8;
-  // 云：各向同性 fbm 成团状，横向轻微拉伸，随高度透视压缩
-  if(rd.y > 0.015){
+  // 暖橙只集中在太阳方位的地平线（方位角加权，不铺满整条地平线）
+  float az = pow(max(dot(normalize(vec3(rd.x, 0.0, rd.z)), normalize(vec3(SUN.x, 0.0, SUN.z))), 0.0), 3.0);
+  float horBand = 1.0 - smoothstep(0.0, 0.20, y);
+  col = mix(col, vec3(1.0, 0.68, 0.38), az * horBand * 0.7);
+  col += vec3(1.0, 0.58, 0.24) * pow(sd, 10.0) * 0.28 * horBand;
+  col += vec3(1.0, 0.85, 0.6) * pow(sd, 150.0) * 0.4;
+  // 日盘：小、亮、清晰
+  col += vec3(1.0, 0.97, 0.9) * smoothstep(0.999965, 0.99999, sd) * 4.5;
+  if(rd.y > 0.012){
     vec2 cp = rd.xz / (rd.y + 0.16);
     cp = cp * vec2(0.8, 1.0) + vec2(uT * 0.010, 0.0);
     float warp = fbm(cp * 2.3);
     float f = fbm(cp * 1.6 + warp * 0.8);
-    float cl = smoothstep(0.50, 0.74, f + warp * 0.12)
-             * smoothstep(0.015, 0.08, rd.y)
-             * (1.0 - smoothstep(0.5, 1.0, rd.y) * 0.45);
-    // 云底暖光、云顶亮白，团块内明暗
-    vec3 cc = mix(vec3(1.0, 0.83, 0.68), vec3(0.97, 0.98, 1.0), clamp(rd.y * 5.0, 0.0, 1.0));
-    cc = mix(cc * 0.66, cc, smoothstep(0.5, 0.9, f));
-    col = mix(col, cc, cl * 0.85);
+    // 高空丝缕卷云（横向拉伸的高频 fbm）
+    float wisp = fbm(vec2(cp.x * 1.1, cp.y * 4.5) + warp * 1.2);
+    float cirrus = smoothstep(0.55, 0.8, wisp) * smoothstep(0.10, 0.35, rd.y) * 0.5;
+    col = mix(col, vec3(0.96, 0.97, 1.0), cirrus * 0.5);
+    // 中低空碎积云：小而分散、有暗底（提高阈值让云更稀疏分明）
+    float cl = smoothstep(0.60, 0.76, f + warp * 0.08)
+             * smoothstep(0.012, 0.05, rd.y)
+             * (1.0 - smoothstep(0.26, 0.55, rd.y));
+    // 云体：向阳面亮白偏暖，背光底灰蓝
+    float lit = smoothstep(0.55, 0.9, f);
+    vec3 cc = mix(vec3(0.55, 0.58, 0.66), vec3(1.0, 0.92, 0.82), lit);
+    cc = mix(cc, vec3(1.0, 0.80, 0.60), az * 0.5 * (1.0 - lit));
+    col = mix(col, cc, cl * 0.9);
   }
   return col;
 }
@@ -146,10 +154,11 @@ vec3 aboveScene(vec2 p, float camY){
   float fres = clamp(1.0 - dot(n, -rd), 0.0, 1.0);
   fres = pow(fres, 3.0) * 0.72;
   vec3 refl = sky(reflect(rd, n));
-  vec3 deep = vec3(0.04, 0.13, 0.17);
-  vec3 shallow = vec3(0.12, 0.34, 0.30);
+  // 参考视频：海水是偏灰的深钢蓝，不是青绿
+  vec3 deep = vec3(0.045, 0.10, 0.15);
+  vec3 shallow = vec3(0.14, 0.26, 0.30);
   float diff = pow(dot(n, SUN) * 0.4 + 0.6, 3.0);
-  vec3 refr = deep + diff * shallow * 0.24 + shallow * max(hit.y - 0.3, 0.0) * 0.2;
+  vec3 refr = deep + diff * shallow * 0.22 + shallow * max(hit.y - 0.3, 0.0) * 0.18;
   vec3 col = mix(refr, refl, fres);
   // 太阳镜面高光：宽瓣 + 紧瓣叠加出粼光
   float rs = max(dot(reflect(rd, n), SUN), 0.0);
@@ -186,54 +195,63 @@ vec3 aboveScene(vec2 p, float camY){
 }
 
 // ---------- 水下 ----------
+// 参考视频：仰视大透视水面占上半幅（波纹向远处压缩），深钢蓝水体，
+// 太阳碎金在水面约76%宽处，细密光束自该点向下扇形展开
 vec3 underScene(vec2 uv, vec2 p, float surfY){
   float t = uT;
   float aspect = uRes.x / uRes.y;
-  vec3 col = mix(vec3(0.02, 0.14, 0.24), vec3(0.10, 0.42, 0.46), pow(clamp(uv.y, 0.0, 1.0), 1.4));
-  // 表面下方的亮区
-  col += vec3(0.05, 0.17, 0.17) * exp(-max(surfY - uv.y, 0.0) * 5.5);
-  // 悬浮微粒（先算，表面区域不叠加）
+  // 水体：上亮下深的钢蓝（非青绿）
+  float depth = clamp((surfY - uv.y) / max(surfY, 0.3), 0.0, 1.0);
+  vec3 col = mix(vec3(0.10, 0.30, 0.42), vec3(0.015, 0.09, 0.18), pow(depth, 0.8));
+  // 太阳正下方的透亮区
+  float sunCol = exp(-pow((uv.x - 0.76) * 3.2, 2.0));
+  col += vec3(0.10, 0.22, 0.24) * sunCol * (1.0 - depth) * 0.8;
+  // 悬浮微粒
   vec3 parts = vec3(0.0);
-  vec2 pp = vec2(uv.x * aspect, uv.y) * 22.0;
-  pp.y -= t * 0.30;
+  vec2 pp = vec2(uv.x * aspect, uv.y) * 20.0;
+  pp.y -= t * 0.25;
   pp.x += sin(t * 0.4 + uv.y * 6.0) * 0.15;
   vec2 id = floor(pp);
   vec2 gv = fract(pp) - 0.5;
   float h = hash21(id);
-  if(h > 0.80){
+  if(h > 0.82){
     vec2 off = vec2(hash21(id + 7.1), hash21(id + 3.7)) - 0.5;
     float d = length(gv - off * 0.6);
     float tw = 0.5 + 0.5 * sin(t * (1.5 + h * 2.0) + h * 40.0);
-    float sz = 0.025 + h * 0.05;
-    parts += vec3(0.75, 0.9, 0.9) * smoothstep(sz, sz * 0.3, d) * tw * 0.35;
-    if(h > 0.96){
-      parts += vec3(1.0, 0.85, 0.6) * smoothstep(0.18, 0.0, d) * 0.14 * tw;
-    }
+    float sz = 0.02 + h * 0.04;
+    parts += vec3(0.75, 0.88, 0.92) * smoothstep(sz, sz * 0.3, d) * tw * 0.30;
   }
-  // 体积光束：角向 fbm 扭曲 + 径向柔化，宽扇形弥散而非直线
-  vec2 gp = vec2((uv.x - 0.66) * aspect, uv.y - (surfY + 0.04));
+  // 光束：自水面太阳点向下扇形，细密多股、角向 fbm 扭曲
+  vec2 gp = vec2((uv.x - 0.76) * aspect, uv.y - surfY);
   float r = length(gp);
   float ang = atan(gp.x, -gp.y);
-  float down = smoothstep(0.0, 0.15, -gp.y);
-  float angW = ang + (fbm(vec2(ang * 3.0, r * 2.0 - t * 0.06)) - 0.5) * 0.35;
-  float shaft = smoothstep(0.30, 0.80, fbm(vec2(angW * 4.0, t * 0.05)));
-  shaft *= exp(-r * 1.1) * down * smoothstep(1.2, 0.4, abs(ang));
-  col += vec3(0.42, 0.72, 0.66) * shaft * 0.38;
-  float shaft2 = smoothstep(0.45, 0.9, fbm(vec2(angW * 9.0 + 3.7, t * 0.08)));
-  col += vec3(0.5, 0.78, 0.7) * shaft2 * exp(-r * 1.6) * down * smoothstep(1.0, 0.35, abs(ang)) * 0.18;
-  // 中心弥散辉光（日光透过水面的整体亮晕）
-  col += vec3(0.35, 0.62, 0.58) * exp(-r * 2.6) * 0.30;
-  col += parts;
-  // 水面（仰视折射图案 + 日光碎金，图案更细碎）
-  float band = smoothstep(surfY - 0.02, surfY + 0.06, uv.y);
+  float down = smoothstep(0.0, 0.10, -gp.y);
+  float angW = ang + (fbm(vec2(ang * 3.0, r * 1.5 - t * 0.05)) - 0.5) * 0.30;
+  float shaft = smoothstep(0.35, 0.85, fbm(vec2(angW * 6.0, t * 0.05)));
+  shaft *= exp(-r * 1.0) * down * smoothstep(1.1, 0.35, abs(ang));
+  col += vec3(0.45, 0.68, 0.66) * shaft * 0.34;
+  float shaft2 = smoothstep(0.5, 0.92, fbm(vec2(angW * 14.0 + 3.7, t * 0.07)));
+  col += vec3(0.55, 0.75, 0.72) * shaft2 * exp(-r * 1.4) * down * smoothstep(0.9, 0.3, abs(ang)) * 0.20;
+  col += vec3(0.35, 0.55, 0.55) * exp(-r * 2.4) * 0.28;
+  col += parts * (1.0 - smoothstep(surfY - 0.05, surfY, uv.y));
+  // 仰视水面：大透视波纹（越靠顶部越压缩），占 surfY 以上全部
+  float band = smoothstep(surfY - 0.03, surfY + 0.02, uv.y);
   if(band > 0.001){
-    vec2 sp = vec2(uv.x * 11.0, (uv.y - surfY) * 30.0);
-    float pat = fbm(sp + vec2(t * 0.30, t * 0.45) + fbm(sp * 1.8) * 0.7);
-    float pat2 = noise2(sp * 4.3 - vec2(t * 0.4, 0.0));
-    float sunM = exp(-pow((uv.x - 0.66) * 4.0, 2.0));
-    vec3 sc = mix(vec3(0.06, 0.30, 0.36), vec3(0.34, 0.62, 0.60), pat);
-    sc += vec3(1.0, 0.92, 0.62) * (pow(pat2, 8.0) * 2.4 + pow(pat, 10.0) * 1.5) * sunM;
-    sc += vec3(0.5, 0.8, 0.75) * sunM * 0.25;
+    float rel = clamp((uv.y - surfY) / max(1.0 - surfY, 0.08), 0.0, 1.0);
+    // 透视：y 压缩 -> 远处波纹密集
+    float persp = 0.12 / (0.12 + rel * rel * 2.2);
+    vec2 sp = vec2(uv.x * 6.0 / max(persp, 0.15), rel * 26.0);
+    sp += vec2(t * 0.25, t * 0.5);
+    float pat = fbm(sp * 0.8 + fbm(sp * 1.6) * 0.6);
+    float ridge = pow(abs(sin(sp.y * 0.9 + pat * 5.0)), 3.0);
+    vec3 sc = mix(vec3(0.05, 0.20, 0.30), vec3(0.22, 0.44, 0.52), pat * 0.7 + ridge * 0.3);
+    // 太阳碎金：水面透视高光带（更暖更亮，接近视频）
+    float sunM = exp(-pow((uv.x - 0.76) * 4.0, 2.0)) * (1.0 - rel * 0.5);
+    float glint = pow(noise2(sp * 3.0 + t * 0.6), 5.0) * 3.5 + pow(pat, 7.0) * 2.2;
+    sc += vec3(1.0, 0.85, 0.5) * glint * sunM;
+    sc += vec3(1.0, 0.88, 0.6) * sunM * 0.42;
+    // 远处（顶部）融入亮的天光
+    sc = mix(sc, vec3(0.45, 0.62, 0.68), rel * rel * 0.5);
     col = mix(col, sc, band);
   }
   return col;
@@ -248,8 +266,8 @@ void main(){
   if(camY > 0.55){
     col = aboveScene(p, camY);
   } else if(camY < -0.55){
-    // 深度越大水面在画面中越高（视角上仰）
-    float surfY = 0.80 + clamp(-camY - 0.55, 0.0, 1.0) * 0.06;
+    // 水下悬停：水面在画面上部约72%高，随深度/时间轻微起伏
+    float surfY = 0.72 + clamp(-camY - 0.55, 0.0, 1.0) * 0.05 + sin(uT * 0.5) * 0.015;
     col = underScene(uv, p, surfY);
   } else {
     // 水线：相机高度决定其在屏幕中的位置（camY 0.55→屏幕底部, -0.55→顶部）
