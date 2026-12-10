@@ -240,19 +240,35 @@ vec3 underScene(vec2 uv, vec2 p, float surfY){
     float sz = 0.02 + h * 0.04;
     parts += vec3(0.75, 0.88, 0.92) * smoothstep(sz, sz * 0.3, d) * tw * 0.30;
   }
-  // 光束：自水面太阳点向下扇形，细密多股、角向 fbm 扭曲
+  // 光束：参考视频——光幕从水面不同位置发出，近似平行、微向左下倾斜，
+  // 宽窄不一、边缘弥散、穿透到底部；太阳侧最强，向左渐弱
+  float d = max(surfY - uv.y, 0.0); // 距水面深度
+  float down = smoothstep(0.0, 0.05, d);
+  // 倾斜坐标：越深越向左偏（光线斜射），加慢摆
+  float sway = sin(t * 0.16) * 0.015;
+  float rx = uv.x + d * 0.22 + sway;
+  // 每股光带：水面出发点 x0、宽度 w、强度 a（高斯软边）
+  float shaft = 0.0;
+  shaft += exp(-pow((rx - 0.80) / 0.055, 2.0)) * 1.0;
+  shaft += exp(-pow((rx - 0.70) / 0.035, 2.0)) * 0.75;
+  shaft += exp(-pow((rx - 0.63) / 0.065, 2.0)) * 0.55;
+  shaft += exp(-pow((rx - 0.55) / 0.028, 2.0)) * 0.45;
+  shaft += exp(-pow((rx - 0.47) / 0.05, 2.0)) * 0.30;
+  shaft += exp(-pow((rx - 0.90) / 0.04, 2.0)) * 0.6;
+  // 束内明暗丝 + 沿深度的缓慢波动（光在水中摇曳）
+  float silk = 0.7 + 0.3 * fbm(vec2(rx * 30.0, d * 2.0 - t * 0.10));
+  shaft *= silk;
+  // 深度衰减放缓：光幕贯穿画面
+  float atten = exp(-d * 1.1) * down;
+  // 青绿弥散 + 上部暖白芯
+  col += vec3(0.48, 0.64, 0.55) * shaft * atten * 0.30;
+  col += vec3(0.80, 0.85, 0.68) * shaft * exp(-d * 2.6) * down * 0.14;
+  // 太阳下方大范围弥散亮区
+  col += vec3(0.40, 0.55, 0.46) * exp(-pow((uv.x - 0.74) * 2.2, 2.0)) * exp(-d * 1.6) * 0.22;
   vec2 gp = vec2((uv.x - 0.76) * aspect, uv.y - surfY);
-  float r = length(gp);
-  float ang = atan(gp.x, -gp.y);
-  float down = smoothstep(0.0, 0.10, -gp.y);
-  float angW = ang + (fbm(vec2(ang * 3.0, r * 1.5 - t * 0.05)) - 0.5) * 0.30;
-  float shaft = smoothstep(0.35, 0.85, fbm(vec2(angW * 6.0, t * 0.05)));
-  shaft *= exp(-r * 1.0) * down * smoothstep(1.1, 0.35, abs(ang));
-  col += vec3(0.48, 0.62, 0.50) * shaft * 0.34;
-  float shaft2 = smoothstep(0.5, 0.92, fbm(vec2(angW * 14.0 + 3.7, t * 0.07)));
-  col += vec3(0.55, 0.68, 0.55) * shaft2 * exp(-r * 1.4) * down * smoothstep(0.9, 0.3, abs(ang)) * 0.20;
-  col += vec3(0.38, 0.52, 0.44) * exp(-r * 2.4) * 0.26;
-  col += parts * (1.0 - smoothstep(surfY - 0.05, surfY, uv.y));
+  col += vec3(0.55, 0.62, 0.48) * exp(-length(gp) * 2.8) * 0.26;
+  // 微粒在光束内被照亮
+  col += parts * (1.0 - smoothstep(surfY - 0.05, surfY, uv.y)) * (0.7 + shaft * atten * 0.8);
   // 仰视水面：混乱细碎的网状光纹（caustics），非规则条纹；低对比，亮斑聚太阳侧
   float band = smoothstep(surfY - 0.04, surfY + 0.02, uv.y);
   if(band > 0.001){
