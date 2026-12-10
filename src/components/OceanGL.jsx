@@ -15,7 +15,7 @@ const FRAG = `
 precision highp float;
 uniform vec2 uRes;
 uniform float uT;
-uniform float uLine; // 水线位置（0-1，自底向上）；<-0.12 全水上，>1.12 全水下
+uniform float uCamY; // 相机高度：>0.55 全水上，<-0.55 全水下，中间为穿水转场
 
 const vec3 SUN = vec3(0.3262, 0.0236, -0.9450); // normalize(0.62,0.045,-1.8) 太阳贴近海平线
 
@@ -135,8 +135,8 @@ float trace(vec3 ro, vec3 rd, out vec3 hit){
   return tmid;
 }
 
-vec3 aboveScene(vec2 p){
-  vec3 ro = vec3(0.0, 1.32 + 0.05 * sin(uT * 0.5), uT * 0.9);
+vec3 aboveScene(vec2 p, float camY){
+  vec3 ro = vec3(0.0, camY + 0.05 * sin(uT * 0.5), uT * 0.9);
   vec3 rd = normalize(vec3(p.x, p.y - 0.12, -1.8));
   if(rd.y > 0.02) return sky(rd);
   vec3 hit;
@@ -161,37 +161,26 @@ vec3 aboveScene(vec2 p){
   // 距离雾融入天际
   vec3 horCol = sky(normalize(vec3(rd.x, 0.012, rd.z)));
   col = mix(col, horCol, smoothstep(18.0, 60.0, t));
-  return col;
-}
-
-// 转场时水面上方：低机位失焦海面窄带 + 模糊天空 + 焦外光斑
-vec3 defocusAbove(vec2 uv, vec2 p, float ly){
-  // 把水线上方区域压缩映射：海平线略高于水线，大部分是近处模糊海面
-  float rel = clamp((uv.y - ly) / max(1.0 - ly, 0.08), 0.0, 1.0);
-  float vy = rel * 0.55 - 0.10; // 相对海平线的高度（负=海面）
-  vec3 rd = normalize(vec3(p.x, vy, -1.8));
-  vec3 col;
-  if(rd.y > 0.0){
-    col = sky(rd);
-  } else {
-    float h = -rd.y;
-    col = mix(vec3(0.09, 0.20, 0.23), vec3(0.03, 0.10, 0.13), clamp(h * 5.0, 0.0, 1.0));
-    float az = pow(max(dot(normalize(vec3(rd.x, 0.0, rd.z)), normalize(vec3(SUN.x, 0.0, SUN.z))), 0.0), 12.0);
-    col += vec3(0.95, 0.66, 0.34) * az * 0.55 * (1.0 - clamp(h * 4.0, 0.0, 1.0));
-    // 模糊的粼光团
-    col += vec3(0.95, 0.75, 0.45) * pow(noise2(vec2(p.x * 5.0, uv.y * 30.0) + uT * 0.7), 5.0) * az * 2.6;
-    col += vec3(0.6, 0.75, 0.8) * pow(noise2(vec2(p.x * 4.0 + 9.0, uv.y * 24.0) - uT * 0.5), 6.0) * 0.8;
-  }
-  // 焦外光斑（贴近水线）
-  for(int i = 0; i < 7; i++){
-    float fi = float(i);
-    vec2 bp = vec2(-0.9 + 0.30 * fi + 0.03 * sin(uT * 0.5 + fi * 2.0),
-                   ly + 0.015 + 0.05 * hash21(vec2(fi, 1.0)));
-    float r = 0.018 + 0.022 * hash21(vec2(fi, 2.0));
-    float d = length((uv - bp) * vec2(uRes.x / uRes.y, 1.0));
-    float warm = step(0.35, hash21(vec2(fi, 3.0)));
-    vec3 bc = mix(vec3(0.8, 0.9, 1.0), vec3(1.0, 0.85, 0.6), warm);
-    col += bc * smoothstep(r, r * 0.5, d) * 0.22;
+  // 前景失焦（镜头贴水）：屏幕下方近处海面模糊成暗色团块 + 焦外金色光斑
+  float dof = smoothstep(-0.12, -0.85, p.y) * smoothstep(1.5, 0.65, camY);
+  if(dof > 0.003){
+    vec3 blur = vec3(0.045, 0.11, 0.135);
+    float az2 = pow(max(dot(normalize(vec3(rd.x, 0.0, rd.z)), normalize(vec3(SUN.x, 0.0, SUN.z))), 0.0), 10.0);
+    blur += vec3(0.55, 0.42, 0.24) * az2 * 0.5;
+    blur += vec3(0.4, 0.5, 0.52) * pow(noise2(vec2(p.x * 2.6, p.y * 5.0) + uT * 0.5), 3.0) * 0.5;
+    col = mix(col, blur, dof * 0.9);
+    // 焦外光斑：贴水面的大颗柔和圆斑
+    for(int i = 0; i < 8; i++){
+      float fi = float(i);
+      vec2 bp = vec2(-1.5 + 0.42 * fi + 0.06 * sin(uT * 0.4 + fi * 2.1),
+                     -0.55 - 0.30 * hash21(vec2(fi, 11.0)));
+      float r = 0.035 + 0.05 * hash21(vec2(fi, 12.0));
+      float d = length(p - bp);
+      float warm = step(0.3, hash21(vec2(fi, 13.0)));
+      vec3 bc = mix(vec3(0.75, 0.88, 1.0), vec3(1.0, 0.82, 0.52), warm);
+      float tw = 0.6 + 0.4 * sin(uT * (0.7 + hash21(vec2(fi, 14.0)) * 0.8) + fi * 3.0);
+      col += bc * smoothstep(r, r * 0.45, d) * 0.20 * tw * dof;
+    }
   }
   return col;
 }
@@ -250,24 +239,46 @@ vec3 underScene(vec2 uv, vec2 p, float surfY){
   return col;
 }
 
+// 转场：真实相机连续下沉/上升（uCamY 驱动），水线=相机与水面的交线
 void main(){
   vec2 uv = gl_FragCoord.xy / uRes;
   vec2 p = (gl_FragCoord.xy * 2.0 - uRes) / uRes.y;
   vec3 col;
-  if(uLine < -0.12){
-    col = aboveScene(p);
-  } else if(uLine > 1.12){
-    col = underScene(uv, p, 0.80);
+  float camY = uCamY;
+  if(camY > 0.55){
+    col = aboveScene(p, camY);
+  } else if(camY < -0.55){
+    // 深度越大水面在画面中越高（视角上仰）
+    float surfY = 0.80 + clamp(-camY - 0.55, 0.0, 1.0) * 0.06;
+    col = underScene(uv, p, surfY);
   } else {
-    float wob = sin(uv.x * 18.0 + uT * 1.2) * 0.010 + sin(uv.x * 43.0 - uT * 0.9) * 0.006;
-    float ly = uLine + wob;
+    // 水线：相机高度决定其在屏幕中的位置（camY 0.55→屏幕底部, -0.55→顶部）
+    float k = clamp((0.55 - camY) / 1.1, 0.0, 1.0);
+    float ly = mix(-0.06, 1.06, k);
+    float wob = sin(uv.x * 15.0 + uT * 1.1) * 0.012 + sin(uv.x * 37.0 - uT * 0.8) * 0.007
+              + sin(uv.x * 6.0 + uT * 0.5) * 0.010;
+    ly += wob;
+    // 上方：真实海面场景，相机已贴近水面（保留前景失焦）
+    vec3 above = aboveScene(p, max(camY, 0.62));
+    // 下方：水下，水面即水线
     vec3 below = underScene(uv, p, ly);
-    vec3 above = defocusAbove(uv, p, ly);
-    float m = smoothstep(ly - 0.010, ly + 0.010, uv.y);
+    float m = smoothstep(ly - 0.008, ly + 0.008, uv.y);
     col = mix(below, above, m);
-    // 水线暗带（表面张力阴影）+ 细亮线
-    col *= 1.0 - 0.30 * exp(-abs(uv.y - ly - 0.012) * 90.0);
-    col += vec3(0.9, 0.97, 1.0) * exp(-abs(uv.y - ly) * 260.0) * 0.30;
+    // 水线：暗色弯月带（表面张力）+ 细亮线
+    col *= 1.0 - 0.38 * exp(-abs(uv.y - ly - 0.016) * 70.0);
+    col += vec3(0.9, 0.97, 1.0) * exp(-abs(uv.y - ly) * 240.0) * 0.28;
+    // 水线附近的焦外光斑（镜头上的水珠感）
+    float nearLine = exp(-abs(uv.y - ly) * 9.0);
+    for(int i = 0; i < 6; i++){
+      float fi = float(i);
+      vec2 bp = vec2(-0.85 + 0.34 * fi + 0.04 * sin(uT * 0.45 + fi * 2.4),
+                     ly + 0.02 + 0.05 * hash21(vec2(fi, 21.0)));
+      float r = 0.016 + 0.02 * hash21(vec2(fi, 22.0));
+      float d = length((uv - bp) * vec2(uRes.x / uRes.y, 1.0));
+      float warm = step(0.35, hash21(vec2(fi, 23.0)));
+      vec3 bc = mix(vec3(0.8, 0.92, 1.0), vec3(1.0, 0.85, 0.58), warm);
+      col += bc * smoothstep(r, r * 0.5, d) * 0.20 * nearLine;
+    }
   }
   col = pow(max(col, 0.0), vec3(0.92));
   col *= 1.0 - 0.22 * dot(p * 0.42, p * 0.42);
@@ -284,12 +295,16 @@ const CYCLE = 30
 const easeInOut = (x) => x * x * (3 - 2 * x)
 const lerp = (a, b, t) => a + (b - a) * t
 
-function lineAt(tc) {
-  if (tc < 7) return -0.3
-  if (tc < 10) return lerp(-0.1, 1.15, easeInOut((tc - 7) / 3))
-  if (tc < 24) return 1.3
-  if (tc < 27) return lerp(1.15, -0.1, easeInOut((tc - 24) / 3))
-  return -0.3
+// 相机高度时间轴（对齐原视频）：
+// 0-5s 高机位 1.35 → 5-7.5s 缓降至贴水 0.7 → 7.5-10s 穿水下沉至 -1.2
+// 10-24s 水下悬停（轻微浮动）→ 24-27s 回升穿水 → 27-30s 回到高机位
+function camYAt(tc) {
+  if (tc < 5) return 1.35
+  if (tc < 7.5) return lerp(1.35, 0.7, easeInOut((tc - 5) / 2.5))
+  if (tc < 10) return lerp(0.7, -1.2, easeInOut((tc - 7.5) / 2.5))
+  if (tc < 24) return -1.2 + Math.sin(tc * 0.4) * 0.08
+  if (tc < 27) return lerp(-1.2, 0.7, easeInOut((tc - 24) / 3))
+  return lerp(0.7, 1.35, easeInOut((tc - 27) / 3))
 }
 
 export default function OceanGL({ className = '' }) {
@@ -342,7 +357,7 @@ export default function OceanGL({ className = '' }) {
 
     const uRes = gl.getUniformLocation(prog, 'uRes')
     const uT = gl.getUniformLocation(prog, 'uT')
-    const uLine = gl.getUniformLocation(prog, 'uLine')
+    const uCamY = gl.getUniformLocation(prog, 'uCamY')
 
     let raf = 0
     let clock = 2
@@ -369,7 +384,7 @@ export default function OceanGL({ className = '' }) {
     function render(t) {
       gl.uniform2f(uRes, canvas.width, canvas.height)
       gl.uniform1f(uT, t)
-      gl.uniform1f(uLine, lineAt(t % CYCLE))
+      gl.uniform1f(uCamY, camYAt(t % CYCLE))
       gl.drawArrays(gl.TRIANGLES, 0, 3)
     }
 
