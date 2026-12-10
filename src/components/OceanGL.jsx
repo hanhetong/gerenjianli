@@ -93,7 +93,7 @@ float seaOctave(vec2 uv, float choppy){
   return pow(1.0 - pow(wv.x * wv.y, 0.65), choppy);
 }
 float mapGeo(vec3 p){
-  float freq = 0.18, amp = 0.42, choppy = 3.6;
+  float freq = 0.18, amp = 0.52, choppy = 3.6;
   vec2 uv = p.xz; uv.x *= 0.75;
   float h = 0.0, d;
   for(int i = 0; i < 3; i++){
@@ -106,7 +106,7 @@ float mapGeo(vec3 p){
   return p.y - h;
 }
 float mapDet(vec3 p){
-  float freq = 0.18, amp = 0.42, choppy = 3.6;
+  float freq = 0.18, amp = 0.52, choppy = 3.6;
   vec2 uv = p.xz; uv.x *= 0.75;
   float h = 0.0, d;
   for(int i = 0; i < 5; i++){
@@ -145,7 +145,7 @@ float trace(vec3 ro, vec3 rd, out vec3 hit){
 
 vec3 aboveScene(vec2 p, float camY){
   vec3 ro = vec3(0.0, camY + 0.05 * sin(uT * 0.5), uT * 0.9);
-  vec3 rd = normalize(vec3(p.x, p.y - 0.12, -1.8));
+  vec3 rd = normalize(vec3(p.x, p.y - 0.04, -1.8));
   if(rd.y > 0.02) return sky(rd);
   vec3 hit;
   float t = trace(ro, rd, hit);
@@ -313,21 +313,21 @@ void main(){
   // camY 1.15→屏底外(-0.10)；降到 -0.3 时升至 0.86；继续下沉回落到 0.72（镜头上仰）
   float ly;
   if(camY > -0.3){
-    ly = mix(-0.10, 0.86, clamp((1.15 - camY) / 1.45, 0.0, 1.0));
+    ly = mix(-0.10, 0.90, clamp((0.95 - camY) / 1.25, 0.0, 1.0));
   } else {
     float s = clamp((-0.3 - camY) / 0.9, 0.0, 1.0);
-    ly = mix(0.86, 0.72, s * s * (3.0 - 2.0 * s));
+    ly = mix(0.90, 0.80, s * s * (3.0 - 2.0 * s));
   }
   float wob = sin(uv.x * 15.0 + uT * 1.1) * 0.012 + sin(uv.x * 37.0 - uT * 0.8) * 0.007
             + sin(uv.x * 6.0 + uT * 0.5) * 0.010;
   ly += wob;
-  if(camY > 1.10){
+  if(camY > 0.92){
     col = aboveScene(p, camY);
   } else if(camY < -0.70){
     col = underScene(uv, p, ly);
   } else {
-    // 上方：真实海面（camY>=0.62 时与纯水上分支完全一致，边界无跳变）
-    vec3 above = aboveScene(p, max(camY, 0.62));
+    // 上方：真实海面（低机位）
+    vec3 above = aboveScene(p, max(camY, 0.60));
     vec3 below = underScene(uv, p, ly);
     float m = smoothstep(ly - 0.008, ly + 0.008, uv.y);
     col = mix(below, above, m);
@@ -364,16 +364,16 @@ const lerp = (a, b, t) => a + (b - a) * t
 // 五次缓动：端点速度加速度均为0，切换更柔和
 const easeSmoother = (x) => x * x * x * (x * (x * 6 - 15) + 10)
 
-// 相机高度时间轴：
-// 0-4.5s 高机位 → 4.5-7.5s 缓降贴水 → 7.5-11s 穿水下沉（放慢）
-// 11-23s 水下悬停 → 23-27s 回升穿水 → 27-30s 回到高机位
+// 相机高度时间轴（对齐视频：全程低机位贴水，浪头不时遮日）：
+// 0-5.5s 贴水低机位 → 5.5-7s 微降 → 7-10s 穿水下沉
+// 10-23.5s 水下悬停 → 23.5-26.5s 回升穿水 → 26.5-30s 回贴水机位
 function camYAt(tc) {
-  if (tc < 4.5) return 1.35
-  if (tc < 7.5) return lerp(1.35, 0.7, easeSmoother((tc - 4.5) / 3))
-  if (tc < 11) return lerp(0.7, -1.2, easeSmoother((tc - 7.5) / 3.5))
-  if (tc < 23) return -1.2 + Math.sin(tc * 0.4) * 0.08
-  if (tc < 27) return lerp(-1.2, 0.7, easeSmoother((tc - 23) / 4))
-  return lerp(0.7, 1.35, easeSmoother((tc - 27) / 3))
+  if (tc < 5.5) return 0.85 + Math.sin(tc * 0.5) * 0.06
+  if (tc < 7) return lerp(0.85, 0.68, easeSmoother((tc - 5.5) / 1.5))
+  if (tc < 10) return lerp(0.68, -1.2, easeSmoother((tc - 7) / 3))
+  if (tc < 23.5) return -1.2 + Math.sin(tc * 0.4) * 0.08
+  if (tc < 26.5) return lerp(-1.2, 0.68, easeSmoother((tc - 23.5) / 3))
+  return lerp(0.68, 0.85, easeSmoother((tc - 26.5) / 3.5))
 }
 
 export default function OceanGL({ className = '' }) {
