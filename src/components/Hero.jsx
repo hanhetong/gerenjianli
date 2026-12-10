@@ -1,6 +1,6 @@
 import { useEffect, useRef } from 'react'
 import { profile } from '../data/content'
-import OceanCanvas from './OceanCanvas'
+import OceanGL from './OceanGL'
 
 const particles = Array.from({ length: 40 }, (_, i) => ({
   left: (i * 37 + 13) % 100,
@@ -44,7 +44,7 @@ export default function Hero() {
   return (
     <section id="hero" className="hero">
       <div className="hero-bg" ref={bgRef}>
-        <OceanCanvas className="hero-video" />
+        <OceanGL className="hero-video" />
       </div>
       <div className="hero-veil" />
       <div className="hero-spotlight" ref={spotlightRef} aria-hidden="true" />
