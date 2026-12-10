@@ -99,22 +99,8 @@ export const projects = [
     tone: 'bronze'
   },
   {
-    id: 'p4',
-    index: '04',
-    title: 'Axure 自制开场动画',
-    category: '原型交互 / 个人实践',
-    year: '2026',
-    description:
-      '使用 Axure 搭建作品开场页的可点击原型，梳理元素入场顺序与页面衔接节奏，完成开场动画的交互流程与跳转反馈，便于演示与走查。',
-    tags: ['Axure', '原型', '交互流程', '开场页'],
-    image: `${import.meta.env.BASE_URL}images/works/p4-cover.jpg`,
-    coverFit: 'contain',
-    link: 'prototypes/intro/index.html',
-    tone: 'rose'
-  },
-  {
     id: 'p5',
-    index: '05',
+    index: '04',
     title: '李叔同数字人文可视化',
     category: '知识图谱 / 网页设计',
     year: '2026',
@@ -128,7 +114,7 @@ export const projects = [
   },
   {
     id: 'p6',
-    index: '06',
+    index: '05',
     title: '个人作品简历网站',
     category: '个人实践 / 作品集网站',
     year: '2026',
