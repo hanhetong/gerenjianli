@@ -163,10 +163,35 @@ vec3 aboveScene(vec2 p, float camY){
   // 太阳镜面高光：宽瓣 + 紧瓣叠加出粼光
   float rs = max(dot(reflect(rd, n), SUN), 0.0);
   float spec = pow(rs, 120.0) * 2.2 + pow(rs, 14.0) * 0.30;
-  // 高频闪烁颗粒
   float az = pow(max(dot(normalize(vec3(rd.x, 0.0, rd.z)), normalize(vec3(SUN.x, 0.0, SUN.z))), 0.0), 20.0);
-  float glit = pow(noise2(hit.xz * 26.0 + uT * 2.2), 10.0) * 6.0;
-  col += vec3(1.0, 0.80, 0.50) * (spec + glit * az * 0.5);
+  col += vec3(1.0, 0.80, 0.50) * spec;
+
+  // ---- 反光细节：多尺度闪烁颗粒（远细近粗，各自独立闪烁）----
+  float near = clamp(1.0 - t / 30.0, 0.0, 1.0); // 近处权重
+  // 细颗粒：远处密集碎金
+  float g1 = pow(noise2(hit.xz * 34.0 + uT * 2.4), 12.0) * 8.0;
+  // 中颗粒：中景主粼光
+  float g2 = pow(noise2(hit.xz * 15.0 - uT * 1.7 + 4.7), 10.0) * 6.0;
+  // 粗颗粒：近处大颗亮斑（模拟视频前景的失焦碎金）
+  float g3 = pow(noise2(hit.xz * 6.5 + uT * 1.1 + 9.2), 9.0) * 5.0;
+  float glit = g1 * (1.0 - near * 0.5) + g2 + g3 * near * near * 1.6;
+  // 颗粒色温：近处偏暖金、远处偏白金
+  vec3 glitCol = mix(vec3(1.0, 0.92, 0.72), vec3(1.0, 0.76, 0.42), near);
+  col += glitCol * glit * az * 0.55;
+  // 反光带外的零星冷色闪光（全海面微弱）
+  float gAll = pow(noise2(hit.xz * 22.0 - uT * 2.0 + 2.3), 14.0) * 5.0;
+  col += vec3(0.75, 0.85, 0.95) * gAll * 0.18;
+
+  // ---- 反光带内横向拉丝：太阳路径上的波纹高光条 ----
+  float streak = pow(abs(sin(hit.z * 3.1 + noise2(hit.xz * 2.0) * 4.0 + uT * 0.9)), 6.0);
+  col += vec3(1.0, 0.82, 0.5) * streak * az * 0.22 * (0.4 + near * 0.6);
+
+  // ---- 浪尖白沫：波峰处的细碎泡沫 ----
+  float crest = smoothstep(0.42, 0.62, hit.y);
+  float foamN = noise2(hit.xz * 18.0 + uT * 1.3) * noise2(hit.xz * 41.0 - uT * 0.9);
+  float foam = crest * smoothstep(0.28, 0.55, foamN) * (0.35 + near * 0.65);
+  col = mix(col, vec3(0.82, 0.88, 0.92), foam * 0.35);
+
   // 距离雾融入天际
   vec3 horCol = sky(normalize(vec3(rd.x, 0.012, rd.z)));
   col = mix(col, horCol, smoothstep(18.0, 60.0, t));
@@ -177,18 +202,22 @@ vec3 aboveScene(vec2 p, float camY){
     float az2 = pow(max(dot(normalize(vec3(rd.x, 0.0, rd.z)), normalize(vec3(SUN.x, 0.0, SUN.z))), 0.0), 10.0);
     blur += vec3(0.55, 0.42, 0.24) * az2 * 0.5;
     blur += vec3(0.4, 0.5, 0.52) * pow(noise2(vec2(p.x * 2.6, p.y * 5.0) + uT * 0.5), 3.0) * 0.5;
-    col = mix(col, blur, dof * 0.9);
-    // 焦外光斑：贴水面的大颗柔和圆斑
-    for(int i = 0; i < 8; i++){
+    col = mix(col, blur, dof * 0.85);
+    // 焦外光斑：双层（大颗柔斑 + 小颗亮芯），暖金为主，随波浮动
+    for(int i = 0; i < 10; i++){
       float fi = float(i);
-      vec2 bp = vec2(-1.5 + 0.42 * fi + 0.06 * sin(uT * 0.4 + fi * 2.1),
-                     -0.55 - 0.30 * hash21(vec2(fi, 11.0)));
-      float r = 0.035 + 0.05 * hash21(vec2(fi, 12.0));
+      float hx = hash21(vec2(fi, 11.0));
+      vec2 bp = vec2(-1.6 + 0.36 * fi + 0.07 * sin(uT * 0.4 + fi * 2.1),
+                     -0.50 - 0.38 * hx + 0.02 * sin(uT * 0.6 + fi));
+      float r = 0.030 + 0.055 * hash21(vec2(fi, 12.0));
       float d = length(p - bp);
-      float warm = step(0.3, hash21(vec2(fi, 13.0)));
-      vec3 bc = mix(vec3(0.75, 0.88, 1.0), vec3(1.0, 0.82, 0.52), warm);
-      float tw = 0.6 + 0.4 * sin(uT * (0.7 + hash21(vec2(fi, 14.0)) * 0.8) + fi * 3.0);
-      col += bc * smoothstep(r, r * 0.45, d) * 0.20 * tw * dof;
+      float warm = step(0.22, hash21(vec2(fi, 13.0)));
+      vec3 bc = mix(vec3(0.75, 0.88, 1.0), vec3(1.0, 0.80, 0.48), warm);
+      float tw = 0.55 + 0.45 * sin(uT * (0.7 + hash21(vec2(fi, 14.0)) * 0.9) + fi * 3.0);
+      // 柔边光晕 + 亮芯
+      float halo = smoothstep(r, r * 0.35, d);
+      float core = smoothstep(r * 0.45, r * 0.12, d);
+      col += bc * (halo * 0.16 + core * 0.22) * tw * dof;
     }
   }
   return col;
